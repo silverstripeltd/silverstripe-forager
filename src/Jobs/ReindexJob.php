@@ -169,17 +169,14 @@ class ReindexJob extends BatchJob
     }
 
     /**
-     * One fetcher for each class, plus one for each configured subclass that needs its own
+     * Create a fetcher for each class, and for each configured subclass that needs a fetcher of its own
      *
-     * The parent fetcher is the fetcher that would otherwise return a configured subclass's records. The subclass
-     * gets its own fetcher when the registry gives it a different fetcher. It also gets one when its batch size is
-     * smaller and the parent fetcher implements ClassExcludingFetcherInterface. A parent fetcher that implements it
-     * then leaves out the subclass's records. A subclass with no records gets no fetcher of its own. Parents come
-     * before their subclasses in the result.
+     * The job runs the fetchers in the order of the result. A parent comes before its subclasses, so the documents
+     * from a subclass's fetcher replace the documents from its parent's fetcher.
      *
      * @param string[] $classes Classes that do not extend one another
-     * @param string[] $configuredClasses Every class any index configures
-     * @return array<string, DocumentFetcherInterface>
+     * @param string[] $configuredClasses The classes that the indexes configure
+     * @return array<string, DocumentFetcherInterface> The fetchers, keyed by declared class name
      */
     private function createFetchers(array $classes, array $configuredClasses): array
     {
