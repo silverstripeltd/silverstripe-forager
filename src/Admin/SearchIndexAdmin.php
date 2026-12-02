@@ -55,8 +55,9 @@ use Symbiote\QueuedJobs\Services\QueuedJob;
  *
  * A {@see ModelAdmin} with two tabs:
  *  - "Overview": a read-only dashboard (external links, documents-by-index, queued-job status) with a
- *    global "Trigger Full Reindex on All" action. It is not a CRUD list, so it is rendered as a custom
- *    edit form for a synthetic tab ({@see self::TAB_OVERVIEW}) rather than a GridField.
+ *    global "Trigger Full Reindex on All" action, shown only when more than one index is configured. It is
+ *    not a CRUD list, so it is rendered as a custom edit form for a synthetic tab ({@see self::TAB_OVERVIEW})
+ *    rather than a GridField.
  *  - "Failed Documents": a native ModelAdmin GridField over {@see IndexingFailure}, with per-row
  *    Retry/Clear actions ({@see IndexingFailureActions}), a live settings toggle, and bulk
  *    Retry-all/Clear-resolved/Clear-all actions. Because each ModelAdmin tab is its own edit form, these actions
@@ -239,10 +240,14 @@ class SearchIndexAdmin extends ModelAdmin implements PermissionProvider
 
             if ($canReindex) {
                 $indexDocumentsFieldConfig->addComponent(new SearchReindexFormAction());
-                $actions->push(
-                    FormAction::create('reindexAll', 'Trigger Full Reindex on All')
-                        ->addExtraClass('btn btn-danger btn-lg')
-                );
+
+                // A single index has its own reindex action in the grid
+                if ($indexedDocumentsList->count() > 1) {
+                    $actions->push(
+                        FormAction::create('reindexAll', 'Trigger Full Reindex on All')
+                            ->addExtraClass('btn btn-danger btn-lg')
+                    );
+                }
             }
 
             $fields->push($indexDocumentsField);
