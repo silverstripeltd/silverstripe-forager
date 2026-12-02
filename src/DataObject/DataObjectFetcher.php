@@ -29,6 +29,13 @@ class DataObjectFetcher implements ClassExcludingFetcherInterface
      */
     private array $excludedClasses = [];
 
+    /**
+     * The excluded classes and their subclasses, resolved once when the excluded classes are set
+     *
+     * @var string[]
+     */
+    private array $excludedClassNames = [];
+
     private static string $fetch_sort = 'ID';
 
     private static string $fetch_sort_direction = 'ASC';
@@ -61,6 +68,13 @@ class DataObjectFetcher implements ClassExcludingFetcherInterface
     public function setExcludedClasses(array $classes): void
     {
         $this->excludedClasses = array_values($classes);
+        $excludedClassNames = [];
+
+        foreach ($this->excludedClasses as $class) {
+            $excludedClassNames = array_merge($excludedClassNames, array_values(ClassInfo::subclassesFor($class)));
+        }
+
+        $this->excludedClassNames = array_values(array_unique($excludedClassNames));
     }
 
     public function getExcludedClasses(): array
@@ -152,14 +166,9 @@ class DataObjectFetcher implements ClassExcludingFetcherInterface
     private function createDataList(?int $limit = null, ?int $offset = 0): DataList
     {
         $list = DataList::create($this->dataObjectClass);
-        $excludedClassNames = [];
 
-        foreach ($this->getExcludedClasses() as $class) {
-            $excludedClassNames = array_merge($excludedClassNames, array_values(ClassInfo::subclassesFor($class)));
-        }
-
-        if ($excludedClassNames) {
-            $list = $list->exclude('ClassName', array_unique($excludedClassNames));
+        if ($this->excludedClassNames) {
+            $list = $list->exclude('ClassName', $this->excludedClassNames);
         }
 
         return $list->limit($limit, $offset);

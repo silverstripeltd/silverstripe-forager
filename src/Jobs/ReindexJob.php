@@ -3,6 +3,7 @@
 namespace SilverStripe\Forager\Jobs;
 
 use InvalidArgumentException;
+use SilverStripe\Core\ClassInfo;
 use SilverStripe\Core\Extensible;
 use SilverStripe\Core\Injector\Injectable;
 use SilverStripe\Forager\Interfaces\ClassExcludingFetcherInterface;
@@ -76,7 +77,8 @@ class ReindexJob extends BatchJob
                 ? $indexData::withoutSubclasses($this->getOnlyClasses())
                 : $indexData->getBaseClasses();
 
-            $fetchers = $this->createFetchers($classes, $indexData->getClasses());
+            // Batch sizes apply across indexes, so a subclass another index configures can have its own fetcher
+            $fetchers = $this->createFetchers($classes, $this->getConfiguration()->getSearchableClasses());
             $steps = 0;
 
             foreach ($fetchers as $class => $fetcher) {
@@ -170,12 +172,13 @@ class ReindexJob extends BatchJob
      * One fetcher for each class, plus one for each configured subclass that needs its own
      *
      * The parent fetcher is the fetcher that would otherwise return a configured subclass's records. The subclass
-     * gets its own fetcher when its batch size is smaller than the parent fetcher's, or the registry gives it a
-     * different fetcher. The parent fetcher then leaves out the subclass's records, if it implements
-     * ClassExcludingFetcherInterface. Parents come before their subclasses in the result.
+     * gets its own fetcher when the registry gives it a different fetcher. It also gets one when its batch size is
+     * smaller and the parent fetcher implements ClassExcludingFetcherInterface. A parent fetcher that implements it
+     * then leaves out the subclass's records. A subclass with no records gets no fetcher of its own. Parents come
+     * before their subclasses in the result.
      *
      * @param string[] $classes Classes that do not extend one another
-     * @param string[] $configuredClasses Every class the index configures
+     * @param string[] $configuredClasses Every class any index configures
      * @return array<string, DocumentFetcherInterface>
      */
     private function createFetchers(array $classes, array $configuredClasses): array
@@ -185,20 +188,25 @@ class ReindexJob extends BatchJob
         foreach ($classes as $class) {
             $fetcher = $this->getRegistry()->getFetcher($class);
 
+            // Keyed by the declared class name, which is what get_parent_class() returns below
             if ($fetcher) {
-                $fetchers[$class] = $fetcher;
+                $fetchers[ClassInfo::class_name($class)] = $fetcher;
             }
         }
 
-        $subclasses = array_filter($configuredClasses, function (string $configuredClass) use ($classes): bool {
+        $subclasses = [];
+
+        foreach ($configuredClasses as $configuredClass) {
             foreach ($classes as $class) {
                 if (is_subclass_of($configuredClass, $class)) {
-                    return true;
+                    $subclasses[] = ClassInfo::class_name($configuredClass);
+
+                    break;
                 }
             }
+        }
 
-            return false;
-        });
+        $subclasses = array_unique($subclasses);
 
         // Parents first, so the nearest parent that has its own fetcher is known when a subclass is reached
         usort($subclasses, function (string $a, string $b): int {
@@ -219,15 +227,22 @@ class ReindexJob extends BatchJob
             }
 
             $parentFetcher = $fetchers[$parent];
+            $canExclude = $parentFetcher instanceof ClassExcludingFetcherInterface;
+            $differentFetcher = $fetcher::class !== $parentFetcher::class;
+            $smallerBatches = $fetcher->getBatchSize() < $parentFetcher->getBatchSize();
 
-            $needsOwnFetcher = $fetcher->getBatchSize() < $parentFetcher->getBatchSize()
-                || $fetcher::class !== $parentFetcher::class;
-
-            if (!$needsOwnFetcher) {
+            // A smaller batch size helps only if the parent leaves the records out. A different fetcher is used even
+            // when it cannot, because its documents are sent after the parent's and replace them
+            if (!$differentFetcher && !($smallerBatches && $canExclude)) {
                 continue;
             }
 
-            if ($parentFetcher instanceof ClassExcludingFetcherInterface) {
+            // Without records now, the subclass's fetcher would be dropped. The parent keeps any records added later
+            if ($fetcher->getTotalBatches() === 0) {
+                continue;
+            }
+
+            if ($canExclude) {
                 $parentFetcher->setExcludedClasses(array_merge($parentFetcher->getExcludedClasses(), [$subclass]));
             }
 

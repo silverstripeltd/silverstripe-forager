@@ -18,6 +18,7 @@ use SilverStripe\Forager\Tests\Fake\DataObjectFakeAlternate;
 use SilverStripe\Forager\Tests\Fake\DataObjectFetcherFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubclassFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubSubclassFake;
+use SilverStripe\Forager\Tests\Fake\NonExcludingFetchCreatorFake;
 use SilverStripe\Forager\Tests\Fake\SubclassFetchCreatorFake;
 use SilverStripe\Forager\Tests\SearchServiceTestTrait;
 use SilverStripe\Security\Member;
@@ -141,6 +142,78 @@ class ReindexJobTest extends SapphireTest
         $job->setup();
 
         $this->assertSame([DataObjectFake::class, DataObjectSubclassFake::class], $this->getFetcherClasses($job));
+    }
+
+    /**
+     * A subclass with a lower batch size stays with a parent fetcher that cannot leave its records out
+     */
+    public function testJobKeepsSubclassWithParentThatCannotExclude(): void
+    {
+        $config = $this->mockConfigWithSubclasses(2);
+        $this->writeRecords([DataObjectFake::class => 1, DataObjectSubclassFake::class => 3]);
+        $service = $this->mockCountingService();
+
+        $job = ReindexJob::create('index1');
+        $job->setRegistry(new DocumentFetchCreatorRegistry(new NonExcludingFetchCreatorFake()));
+        $this->runJob($job, $config);
+
+        $this->assertCount(1, $job->getFetchers());
+        $this->assertCount(4, $service->addedIdentifiers);
+        $this->assertSame([1], array_values(array_unique(array_count_values($service->addedIdentifiers))));
+    }
+
+    /**
+     * A subclass with no records gets no fetcher, so its parent's fetcher still returns records added later
+     */
+    public function testJobKeepsSubclassWithNoRecords(): void
+    {
+        $config = $this->mockConfigWithSubclasses(2);
+        $this->writeRecords([DataObjectFake::class => 1]);
+        $this->mockCountingService();
+
+        $job = ReindexJob::create('index1');
+        $job->setConfiguration($config);
+        $job->setup();
+
+        $this->assertSame([DataObjectFake::class], $this->getFetcherClasses($job));
+        $this->assertSame([], $job->getFetcher(0)->getExcludedClasses());
+    }
+
+    /**
+     * A batch size another index sets for a subclass applies to the subclass's records in this index's reindex
+     */
+    public function testJobFetchesSubclassAtBatchSizeFromAnotherIndex(): void
+    {
+        $config = $this->mockConfig(true);
+        $indexes = IndexConfiguration::config()->get('indexes');
+        $indexes['index2']['includeClasses'][DataObjectSubclassFake::class] = ['batch_size' => 2];
+        IndexConfiguration::config()->set('indexes', $indexes);
+
+        $this->writeRecords([DataObjectFake::class => 1, DataObjectSubclassFake::class => 1]);
+        $this->mockCountingService();
+
+        $job = ReindexJob::create('index1');
+        $job->setConfiguration($config);
+        $job->setup();
+
+        $this->assertSame([DataObjectFake::class, DataObjectSubclassFake::class], $this->getFetcherClasses($job));
+    }
+
+    /**
+     * A class given in a different case still finds the subclasses that need their own fetcher
+     */
+    public function testJobOnlyClassInDifferentCase(): void
+    {
+        $config = $this->mockConfigWithSubclasses(2);
+        $this->writeRecords([DataObjectFake::class => 1, DataObjectSubclassFake::class => 1]);
+        $this->mockCountingService();
+
+        $job = ReindexJob::create('index1', [strtolower(DataObjectFake::class)]);
+        $job->setConfiguration($config);
+        $job->setup();
+
+        $this->assertCount(2, $job->getFetchers());
+        $this->assertSame([DataObjectSubclassFake::class], $job->getFetcher(0)->getExcludedClasses());
     }
 
     /**
