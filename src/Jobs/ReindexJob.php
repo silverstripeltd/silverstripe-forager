@@ -225,7 +225,8 @@ class ReindexJob extends BatchJob
             }
 
             $parentFetcher = $fetchers[$parent];
-            $canExclude = $parentFetcher instanceof ClassExcludingFetcherInterface;
+            $canExclude = $parentFetcher instanceof ClassExcludingFetcherInterface
+                && $parentFetcher->canExcludeClasses();
             $differentFetcher = $fetcher::class !== $parentFetcher::class;
             $smallerBatches = $fetcher->getBatchSize() < $parentFetcher->getBatchSize();
 

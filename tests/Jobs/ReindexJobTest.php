@@ -19,6 +19,7 @@ use SilverStripe\Forager\Tests\Fake\DataObjectFetcherFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubclassFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubSubclassFake;
 use SilverStripe\Forager\Tests\Fake\NonExcludingFetchCreatorFake;
+use SilverStripe\Forager\Tests\Fake\OwnQueryFetchCreatorFake;
 use SilverStripe\Forager\Tests\Fake\SubclassFetchCreatorFake;
 use SilverStripe\Forager\Tests\SearchServiceTestTrait;
 use SilverStripe\Security\Member;
@@ -160,6 +161,30 @@ class ReindexJobTest extends SapphireTest
         $this->assertCount(1, $job->getFetchers());
         $this->assertCount(4, $service->addedIdentifiers);
         $this->assertSame([1], array_values(array_unique(array_count_values($service->addedIdentifiers))));
+    }
+
+    /**
+     * A subclass stays with a parent fetcher whose own fetch() query might not leave its records out
+     */
+    public function testJobKeepsSubclassWithParentThatOverridesFetch(): void
+    {
+        $config = $this->mockConfigWithSubclasses();
+        $indexes = IndexConfiguration::config()->get('indexes');
+        $indexes['index1']['includeClasses'][DataObjectFake::class]['batch_size'] = 2;
+        $indexes['index1']['includeClasses'][DataObjectSubclassFake::class]['batch_size'] = 1;
+        IndexConfiguration::config()->set('indexes', $indexes);
+
+        // The subclass records come first in ID order, so the parent's pages would include them
+        $this->writeRecords([DataObjectSubclassFake::class => 2, DataObjectFake::class => 4]);
+        $service = $this->mockCountingService();
+
+        $job = ReindexJob::create('index1');
+        $job->setRegistry(new DocumentFetchCreatorRegistry(new OwnQueryFetchCreatorFake()));
+        $this->runJob($job, $config);
+
+        $this->assertSame([1], array_values(array_unique(array_count_values($service->addedIdentifiers))));
+        $this->assertCount(6, array_unique($service->addedIdentifiers));
+        $this->assertCount(1, $job->getFetchers());
     }
 
     /**

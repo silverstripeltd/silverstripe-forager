@@ -3,6 +3,7 @@
 namespace SilverStripe\Forager\DataObject;
 
 use InvalidArgumentException;
+use ReflectionMethod;
 use SilverStripe\Core\ClassInfo;
 use SilverStripe\Core\Config\Configurable;
 use SilverStripe\Core\Injector\Injectable;
@@ -80,6 +81,23 @@ class DataObjectFetcher implements ClassExcludingFetcherInterface
     public function getExcludedClasses(): array
     {
         return $this->excludedClasses;
+    }
+
+    /**
+     * True when this class declares both fetch() and getTotalDocuments(), as both use createDataList()
+     *
+     * A subclass that overrides either method gets false, because its query might not apply the excluded classes.
+     * A subclass that applies them, for example through createDataList(), can override this method to return true.
+     */
+    public function canExcludeClasses(): bool
+    {
+        foreach (['fetch', 'getTotalDocuments'] as $method) {
+            if ((new ReflectionMethod($this, $method))->getDeclaringClass()->getName() !== self::class) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function getOffset(): int
@@ -163,7 +181,7 @@ class DataObjectFetcher implements ClassExcludingFetcherInterface
         return DataObjectDocument::create($dataObject);
     }
 
-    private function createDataList(?int $limit = null, ?int $offset = 0): DataList
+    protected function createDataList(?int $limit = null, ?int $offset = 0): DataList
     {
         $list = DataList::create($this->dataObjectClass);
 
