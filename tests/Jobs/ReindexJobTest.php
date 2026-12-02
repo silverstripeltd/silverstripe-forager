@@ -317,7 +317,7 @@ class ReindexJobTest extends SapphireTest
     }
 
     /**
-     * Register a service that records what it is sent from here on
+     * Register a service that records the documents that the job sends after this call
      */
     private function mockCountingService(): CountingServiceFake
     {

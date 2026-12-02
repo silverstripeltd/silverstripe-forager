@@ -71,8 +71,8 @@ class ReindexJob extends BatchJob
         $indexData = $config->getIndexDataForSuffix($this->getIndexSuffix());
 
         $indexData->withIndexContext(function (IndexData $indexData): void {
-            // A fetcher for a class also returns the records of its subclasses. Leaving out the classes that extend
-            // another class in the list stops those records being fetched twice
+            // A fetcher for a class also returns the records of its subclasses. A class that extends another class
+            // in the list gets no fetcher here, so the job does not fetch its records twice
             $classes = $this->getOnlyClasses()
                 ? $indexData::withoutSubclasses($this->getOnlyClasses())
                 : $indexData->getBaseClasses();
@@ -205,7 +205,8 @@ class ReindexJob extends BatchJob
 
         $subclasses = array_unique($subclasses);
 
-        // Parents first, so the nearest parent that has its own fetcher is known when a subclass is reached
+        // Sort parents before subclasses. The loop then finds the fetcher of a subclass's nearest parent among the
+        // fetchers it already created
         usort($subclasses, function (string $a, string $b): int {
             return count(class_parents($a)) <=> count(class_parents($b));
         });
@@ -228,13 +229,15 @@ class ReindexJob extends BatchJob
             $differentFetcher = $fetcher::class !== $parentFetcher::class;
             $smallerBatches = $fetcher->getBatchSize() < $parentFetcher->getBatchSize();
 
-            // A smaller batch size helps only if the parent leaves the records out. A different fetcher is used even
-            // when it cannot, because its documents are sent after the parent's and replace them
+            // A smaller batch size has an effect only when the parent's fetcher leaves the records out. A subclass
+            // with a different fetcher class keeps that fetcher in all cases. It runs after the parent's fetcher, so
+            // its documents replace the parent's
             if (!$differentFetcher && !($smallerBatches && $canExclude)) {
                 continue;
             }
 
-            // Without records now, the subclass's fetcher would be dropped. The parent keeps any records added later
+            // setup() drops a fetcher with no batches. The parent's fetcher then keeps this subclass, so it returns
+            // subclass records that are added while the job runs
             if ($fetcher->getTotalBatches() === 0) {
                 continue;
             }

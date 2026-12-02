@@ -132,7 +132,7 @@ class IndexDataTest extends SapphireTest
     }
 
     /**
-     * A subclass is kept when its parent is not in the list, even if a class further up is configured elsewhere
+     * A class is left out only when another class in the list is one of its parents
      */
     public function testWithoutSubclasses(): void
     {

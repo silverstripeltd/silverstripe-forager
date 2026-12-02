@@ -30,7 +30,7 @@ class DataObjectFetcher implements ClassExcludingFetcherInterface
     private array $excludedClasses = [];
 
     /**
-     * The excluded classes and their subclasses, resolved once when the excluded classes are set
+     * The excluded classes and their subclasses. setExcludedClasses() finds them once for all later queries
      *
      * @var string[]
      */
