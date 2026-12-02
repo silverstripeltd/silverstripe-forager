@@ -8,6 +8,7 @@ use SilverStripe\Core\Manifest\ClassLoader;
 use SilverStripe\Dev\BuildTask;
 use SilverStripe\Forager\Jobs\ReindexJob;
 use SilverStripe\Forager\Service\IndexConfiguration;
+use SilverStripe\Forager\Service\IndexData;
 use SilverStripe\Forager\Service\SyncJobRunner;
 use SilverStripe\Forager\Service\Traits\ConfigurationAware;
 use SilverStripe\PolyExecution\PolyOutput;
@@ -50,7 +51,9 @@ class SearchReindex extends BuildTask
     /**
      * Queue one ReindexJob per index and class
      *
-     * An index includes a class when it configures the class or one of its parent classes
+     * An index includes a class when it configures the class or one of its parent classes. A job for a class also
+     * reindexes the records of its subclasses, so a class that extends another class queued for the same index does
+     * not get a job of its own
      *
      * @param array|null $onlyClass Class names to limit the reindex to. Empty means every class an index includes
      * @param string|null $onlyIndex Index suffix to limit the reindex to. Null means every index
@@ -86,7 +89,7 @@ class SearchReindex extends BuildTask
                         );
                     }
                 )
-                : $indexConfiguration->getIndexDataForSuffix($indexSuffix)->getClasses();
+                : $indexConfiguration->getIndexDataForSuffix($indexSuffix)->getBaseClasses();
         }
 
         // A class none of these indexes include would queue jobs that index nothing, so stop here instead
@@ -101,9 +104,10 @@ class SearchReindex extends BuildTask
         }
 
         // The Indexer accepts a document when any index includes its class, so each job names only classes that
-        // its index includes
+        // its index includes. A job for a class also reindexes its subclasses, so a class that extends another class
+        // queued for the same index gets no job of its own
         foreach ($indexClasses as $indexSuffix => $classes) {
-            foreach ($classes as $class) {
+            foreach (IndexData::withoutSubclasses($classes) as $class) {
                 // Create a job for this class and index
                 $job = ReindexJob::create($indexSuffix, [$class]);
 

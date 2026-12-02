@@ -12,6 +12,8 @@ use SilverStripe\Forager\Jobs\ReindexJob;
 use SilverStripe\Forager\Tests\Fake\CountingServiceFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectFakeAlternate;
+use SilverStripe\Forager\Tests\Fake\DataObjectSubclassFake;
+use SilverStripe\Forager\Tests\Fake\DataObjectSubSubclassFake;
 use SilverStripe\Forager\Tests\SearchServiceTestTrait;
 use SilverStripe\Security\Member;
 
@@ -29,6 +31,8 @@ class ReindexJobTest extends SapphireTest
     protected static $extra_dataobjects = [
         DataObjectFake::class,
         DataObjectFakeAlternate::class,
+        DataObjectSubclassFake::class,
+        DataObjectSubSubclassFake::class,
     ];
 
     public function testJob(): void
@@ -71,6 +75,40 @@ class ReindexJobTest extends SapphireTest
     }
 
     /**
+     * A record is sent to the index once, whichever of its ancestors the index also configures
+     */
+    public function testJobSendsSubclassRecordsOnce(): void
+    {
+        $config = $this->mockConfigWithSubclasses();
+        $config->set('use_sync_jobs', true);
+
+        foreach ([DataObjectFake::class, DataObjectSubclassFake::class, DataObjectSubSubclassFake::class] as $class) {
+            for ($i = 0; $i < 2; $i++) {
+                $class::create(['Title' => $class . ' ' . $i])->write();
+            }
+        }
+
+        // Count only what the reindex sends, not the writes above
+        $service = new CountingServiceFake();
+        Injector::inst()->registerService($service, IndexingInterface::class);
+        SearchServiceExtension::singleton()->setIndexService($service);
+
+        $job = ReindexJob::create('index1');
+        $job->setConfiguration($config);
+        $job->setup();
+
+        while (!$job->jobFinished()) {
+            $job->process();
+        }
+
+        $this->assertCount(6, $service->addedIdentifiers);
+        $this->assertSame([1], array_values(array_unique(array_count_values($service->addedIdentifiers))));
+
+        // DataObjectFake is the only base class with records, and its fetcher also returns both subclasses
+        $this->assertCount(1, $job->getFetchers());
+    }
+
+    /**
      * A class with no records does not end the job before the classes after it are sent
      */
     public function testJobSkipsClassWithNoRecords(): void
@@ -95,6 +133,24 @@ class ReindexJobTest extends SapphireTest
         }
 
         $this->assertCount(3, $service->addedIdentifiers);
+        $this->assertCount(1, $job->getFetchers());
+    }
+
+    /**
+     * Classes given to the job that extend another class given to it get no fetcher of their own
+     */
+    public function testJobOnlyClassesWithParent(): void
+    {
+        $config = $this->mockConfigWithSubclasses();
+        $this->mockService();
+
+        // A fetcher with no records is left out, so give both classes a record
+        DataObjectSubclassFake::create(['Title' => 'Subclass'])->write();
+
+        $job = ReindexJob::create('index1', [DataObjectSubclassFake::class, DataObjectFake::class]);
+        $job->setConfiguration($config);
+        $job->setup();
+
         $this->assertCount(1, $job->getFetchers());
     }
 

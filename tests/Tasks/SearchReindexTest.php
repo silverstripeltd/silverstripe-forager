@@ -9,6 +9,7 @@ use SilverStripe\Forager\Tasks\SearchReindex;
 use SilverStripe\Forager\Tests\Fake\DataObjectFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectFakeAlternate;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubclassFake;
+use SilverStripe\Forager\Tests\Fake\DataObjectSubSubclassFake;
 use SilverStripe\Forager\Tests\SearchServiceTestTrait;
 use SilverStripe\PolyExecution\HttpRequestInput;
 use SilverStripe\PolyExecution\PolyOutput;
@@ -35,6 +36,46 @@ class SearchReindexTest extends SapphireTest
                 ['index1', DataObjectFake::class],
                 ['index1', DataObjectFakeAlternate::class],
                 ['index2', DataObjectFake::class],
+            ],
+            $this->getQueuedJobs()
+        );
+    }
+
+    /**
+     * A configured subclass gets no job of its own, because the job for its configured parent reindexes its records
+     */
+    public function testTaskSubclasses(): void
+    {
+        $this->mockConfigWithSubclasses();
+
+        $this->assertSame(Command::SUCCESS, $this->runTask([]));
+
+        $this->assertSame(
+            [
+                ['index1', DataObjectFake::class],
+                ['index1', DataObjectFakeAlternate::class],
+                ['index2', DataObjectFake::class],
+            ],
+            $this->getQueuedJobs()
+        );
+    }
+
+    /**
+     * A requested class that extends another requested class gets no job of its own
+     */
+    public function testTaskOnlyClassWithParent(): void
+    {
+        $this->mockConfigWithSubclasses();
+
+        $this->assertSame(
+            Command::SUCCESS,
+            $this->runTask(['onlyClass' => [DataObjectSubSubclassFake::class, DataObjectSubclassFake::class]])
+        );
+
+        $this->assertSame(
+            [
+                ['index1', DataObjectSubclassFake::class],
+                ['index2', DataObjectSubclassFake::class],
             ],
             $this->getQueuedJobs()
         );

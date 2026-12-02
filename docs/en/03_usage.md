@@ -52,7 +52,9 @@ Most of these jobs can be run manually using sake tasks:
 
 - `sake tasks:SearchReindex`: Reindex all documents. Accepts an `--onlyIndex` option with an index suffix, and an
   `--onlyClass` option with a fully qualified class name, which can be repeated to reindex several classes. Each
-  class is reindexed into the indexes that include it, or include one of its parent classes. The task stops with an
+  class is reindexed into the indexes that include it, or include one of its parent classes. A class reindexes the
+  records of its subclasses, so a class that extends another class being reindexed into the same index is not queued
+  separately and each record is sent once. The task stops with an
   error when the index is not configured, a class is not included by the indexes being reindexed, or `--onlyClass`
   is given without a class name
 - `sake tasks:SearchClearIndex`: Clear all documents from a given index. Requires an `--index` option

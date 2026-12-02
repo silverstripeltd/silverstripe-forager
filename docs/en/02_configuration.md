@@ -266,6 +266,10 @@ SilverStripe\Forager\Service\IndexConfiguration:
                     batch_size: 50
 ```
 
+A reindex fetches the records of a class together with those of its subclasses, using the batch size of that class.
+When an index also configures a subclass, the subclass's records are fetched by the job for its configured parent, so
+the subclass's own `batch_size` applies only when you reindex it with `--onlyClass` and without its parent.
+
 ## Batch cooldown
 
 If you would like to specify a "cooldown period" after each batch of a Job is processed, then you can do so with the

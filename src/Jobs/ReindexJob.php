@@ -69,10 +69,11 @@ class ReindexJob extends BatchJob
         $indexData = $config->getIndexDataForSuffix($this->getIndexSuffix());
 
         $indexData->withIndexContext(function (IndexData $indexData): void {
-            // Can optionally process specifically classes, or all classes
+            // Can optionally process specifically classes, or all classes. A fetcher for a class also returns the
+            // records of its subclasses, so a class that extends another in the list would fetch those records twice
             $classes = $this->getOnlyClasses() && count($this->getOnlyClasses())
-                ? $this->getOnlyClasses()
-                : $indexData->getClasses();
+                ? IndexData::withoutSubclasses($this->getOnlyClasses())
+                : $indexData->getBaseClasses();
 
             /** @var DocumentFetcherInterface[] $fetchers */
             $fetchers = [];
