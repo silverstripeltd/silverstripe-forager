@@ -77,6 +77,8 @@ class ReindexJob extends BatchJob
             /** @var DocumentFetcherInterface[] $fetchers */
             $fetchers = [];
 
+            $steps = 0;
+
             foreach ($classes as $class) {
                 // Each class is represented by its own fetcher
                 $fetcher = $this->getRegistry()->getFetcher($class);
@@ -85,12 +87,17 @@ class ReindexJob extends BatchJob
                     continue;
                 }
 
-                $fetchers[$class] = $fetcher;
-            }
+                $batches = $fetcher->getTotalBatches();
 
-            $steps = array_reduce($fetchers, function (int $total, DocumentFetcherInterface $fetcher) {
-                return $total + $fetcher->getTotalBatches();
-            }, 0);
+                // process() takes one step per fetch, so a fetcher with no batches would use a step that the
+                // total does not count, and the job would complete before its last fetcher
+                if ($batches === 0) {
+                    continue;
+                }
+
+                $fetchers[$class] = $fetcher;
+                $steps += $batches;
+            }
 
             $this->totalSteps = $steps;
             $this->isComplete = $steps === 0;

@@ -3,9 +3,13 @@
 namespace SilverStripe\Forager\Tests\Jobs;
 
 use ReflectionProperty;
+use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Dev\SapphireTest;
 use SilverStripe\Forager\DataObject\DataObjectFetcher;
+use SilverStripe\Forager\Extensions\SearchServiceExtension;
+use SilverStripe\Forager\Interfaces\IndexingInterface;
 use SilverStripe\Forager\Jobs\ReindexJob;
+use SilverStripe\Forager\Tests\Fake\CountingServiceFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectFakeAlternate;
 use SilverStripe\Forager\Tests\SearchServiceTestTrait;
@@ -15,6 +19,8 @@ class ReindexJobTest extends SapphireTest
 {
 
     use SearchServiceTestTrait;
+
+    protected $usesDatabase = true; // phpcs:ignore SlevomatCodingStandard.TypeHints
 
     /**
      * @phpcsSuppress SlevomatCodingStandard.TypeHints.PropertyTypeHint.MissingNativeTypeHint
@@ -62,6 +68,34 @@ class ReindexJobTest extends SapphireTest
         }
 
         $this->assertEqualsCanonicalizing($expectedFetchers, $resultFetchers);
+    }
+
+    /**
+     * A class with no records does not end the job before the classes after it are sent
+     */
+    public function testJobSkipsClassWithNoRecords(): void
+    {
+        $config = $this->mockConfig(true);
+        $config->set('use_sync_jobs', true);
+
+        for ($i = 0; $i < 3; $i++) {
+            DataObjectFake::create(['Title' => 'Dataobject ' . $i])->write();
+        }
+
+        $service = new CountingServiceFake();
+        Injector::inst()->registerService($service, IndexingInterface::class);
+        SearchServiceExtension::singleton()->setIndexService($service);
+
+        $job = ReindexJob::create('index1', [DataObjectFakeAlternate::class, DataObjectFake::class]);
+        $job->setConfiguration($config);
+        $job->setup();
+
+        while (!$job->jobFinished()) {
+            $job->process();
+        }
+
+        $this->assertCount(3, $service->addedIdentifiers);
+        $this->assertCount(1, $job->getFetchers());
     }
 
     public function testConstruct(): void

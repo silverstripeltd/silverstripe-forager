@@ -11,9 +11,20 @@ class CountingServiceFake extends ServiceFake
 
     public int $addDocumentsCalls = 0;
 
+    /**
+     * The identifier of each document sent to addDocuments(), once per send
+     *
+     * @var string[]
+     */
+    public array $addedIdentifiers = [];
+
     public function addDocuments(string $indexSuffix, array $documents): array
     {
         $this->addDocumentsCalls++;
+
+        foreach ($documents as $document) {
+            $this->addedIdentifiers[] = $document->getIdentifier();
+        }
 
         return parent::addDocuments($indexSuffix, $documents);
     }
