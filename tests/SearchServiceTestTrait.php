@@ -76,8 +76,10 @@ trait SearchServiceTestTrait
 
     /**
      * Configure two levels of DataObjectFake subclasses in index1, each with a field of its own
+     *
+     * @param int|null $subclassBatchSize A batch_size for DataObjectSubclassFake, or null to set none
      */
-    protected function mockConfigWithSubclasses(): IndexConfiguration
+    protected function mockConfigWithSubclasses(?int $subclassBatchSize = null): IndexConfiguration
     {
         $config = $this->mockConfig(true);
         $indexes = IndexConfiguration::config()->get('indexes');
@@ -87,6 +89,10 @@ trait SearchServiceTestTrait
                 'field3' => true,
             ],
         ];
+
+        if ($subclassBatchSize) {
+            $indexes['index1']['includeClasses'][DataObjectSubclassFake::class]['batch_size'] = $subclassBatchSize;
+        }
         $indexes['index1']['includeClasses'][DataObjectSubSubclassFake::class] = [
             'fields' => [
                 'field4' => true,

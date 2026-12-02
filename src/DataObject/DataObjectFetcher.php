@@ -3,15 +3,16 @@
 namespace SilverStripe\Forager\DataObject;
 
 use InvalidArgumentException;
+use SilverStripe\Core\ClassInfo;
 use SilverStripe\Core\Config\Configurable;
 use SilverStripe\Core\Injector\Injectable;
-use SilverStripe\Forager\Interfaces\DocumentFetcherInterface;
+use SilverStripe\Forager\Interfaces\ClassExcludingFetcherInterface;
 use SilverStripe\Forager\Interfaces\DocumentInterface;
 use SilverStripe\Forager\Service\IndexConfiguration;
 use SilverStripe\ORM\DataList;
 use SilverStripe\ORM\DataObject;
 
-class DataObjectFetcher implements DocumentFetcherInterface
+class DataObjectFetcher implements ClassExcludingFetcherInterface
 {
 
     use Configurable;
@@ -22,6 +23,11 @@ class DataObjectFetcher implements DocumentFetcherInterface
     private int $batchSize;
 
     private int $offset = 0;
+
+    /**
+     * @var string[]
+     */
+    private array $excludedClasses = [];
 
     private static string $fetch_sort = 'ID';
 
@@ -50,6 +56,16 @@ class DataObjectFetcher implements DocumentFetcherInterface
     public function setBatchSize(int $batchSize): void
     {
         $this->batchSize = $batchSize;
+    }
+
+    public function setExcludedClasses(array $classes): void
+    {
+        $this->excludedClasses = array_values($classes);
+    }
+
+    public function getExcludedClasses(): array
+    {
+        return $this->excludedClasses;
     }
 
     public function getOffset(): int
@@ -136,6 +152,15 @@ class DataObjectFetcher implements DocumentFetcherInterface
     private function createDataList(?int $limit = null, ?int $offset = 0): DataList
     {
         $list = DataList::create($this->dataObjectClass);
+        $excludedClassNames = [];
+
+        foreach ($this->getExcludedClasses() as $class) {
+            $excludedClassNames = array_merge($excludedClassNames, array_values(ClassInfo::subclassesFor($class)));
+        }
+
+        if ($excludedClassNames) {
+            $list = $list->exclude('ClassName', array_unique($excludedClassNames));
+        }
 
         return $list->limit($limit, $offset);
     }

@@ -266,9 +266,24 @@ SilverStripe\Forager\Service\IndexConfiguration:
                     batch_size: 50
 ```
 
-A reindex fetches the records of a class together with those of its subclasses, using the batch size of that class.
-When an index also configures a subclass, the subclass's records are fetched by the job for its configured parent, so
-the subclass's own `batch_size` applies only when you reindex it with `--onlyClass` and without its parent.
+A reindex uses the lowest batch size that applies to a class across all indexes. In each index, that is the lowest
+`batch_size` set on the class or one of its parent classes, or the global batch size when neither sets one.
+
+A reindex fetches the records of a class together with those of its subclasses. An index can also configure a
+subclass with a lower batch size. The reindex then fetches that subclass's records separately at its own batch size,
+and leaves them out of its parent's batches, so each record is sent once. For example, the configuration below
+reindexes `App\Pages\ReportPage` records 10 at a time and every other page 50 at a time:
+
+```yaml
+SilverStripe\Forager\Service\IndexConfiguration:
+    indexes:
+        <indexSuffix>:
+            includeClasses:
+                SilverStripe\CMS\Model\SiteTree:
+                    batch_size: 50
+                App\Pages\ReportPage:
+                    batch_size: 10
+```
 
 ## Batch cooldown
 
