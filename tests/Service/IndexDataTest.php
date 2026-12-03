@@ -7,8 +7,10 @@ use SilverStripe\Forager\Interfaces\IndexDataContextProvider;
 use SilverStripe\Forager\Service\IndexConfiguration;
 use SilverStripe\Forager\Service\IndexData;
 use SilverStripe\Forager\Tests\Fake\DataObjectFake;
+use SilverStripe\Forager\Tests\Fake\DataObjectFakeAlternate;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubclassFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubclassFakeShouldNotIndex;
+use SilverStripe\Forager\Tests\Fake\DataObjectSubSubclassFake;
 use SilverStripe\Forager\Tests\Fake\IndexConfigurationFake;
 use SilverStripe\Dev\SapphireTest;
 use SilverStripe\Core\Injector\Injector;
@@ -98,6 +100,51 @@ class IndexDataTest extends SapphireTest
         $indexData = new IndexData($config, 'foo');
 
         $this->assertEquals([DataObjectFake::class], $indexData->getClasses());
+    }
+
+    /**
+     * A class that extends another configured class is left out, at any depth, and a class configured as false is
+     * not a base class
+     */
+    public function testGetBaseClasses(): void
+    {
+        $config = [
+            'includeClasses' => [
+                DataObjectSubSubclassFake::class => [
+                    'fields' => ['field4' => true],
+                ],
+                DataObjectFake::class => [
+                    'fields' => ['field1' => true],
+                ],
+                DataObjectSubclassFake::class => [
+                    'fields' => ['field3' => true],
+                ],
+                DataObjectFakeAlternate::class => [
+                    'fields' => ['field1' => true],
+                ],
+                DataObjectSubclassFakeShouldNotIndex::class => false,
+            ],
+        ];
+
+        $indexData = new IndexData($config, 'foo');
+
+        $this->assertSame([DataObjectFake::class, DataObjectFakeAlternate::class], $indexData->getBaseClasses());
+    }
+
+    /**
+     * A class is left out only when another class in the list is one of its parents
+     */
+    public function testWithoutSubclasses(): void
+    {
+        $this->assertSame(
+            [DataObjectSubclassFake::class],
+            IndexData::withoutSubclasses([DataObjectSubSubclassFake::class, DataObjectSubclassFake::class])
+        );
+        $this->assertSame(
+            [DataObjectSubSubclassFake::class, DataObjectFakeAlternate::class],
+            IndexData::withoutSubclasses([DataObjectSubSubclassFake::class, DataObjectFakeAlternate::class])
+        );
+        $this->assertSame([], IndexData::withoutSubclasses([]));
     }
 
     public function testGetExcludedClasses(): void

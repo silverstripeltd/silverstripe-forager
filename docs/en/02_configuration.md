@@ -266,6 +266,25 @@ SilverStripe\Forager\Service\IndexConfiguration:
                     batch_size: 50
 ```
 
+A reindex uses the lowest batch size that applies to a class across all indexes. In each index, that is the lowest
+`batch_size` set on the class or one of its parent classes, or the global batch size when neither sets one.
+
+A reindex fetches the records of a class together with those of its subclasses. A configured subclass can have a
+lower batch size than its parent class. The reindex then fetches that subclass's records separately at its own batch
+size, and leaves them out of its parent's batches, so each record is sent once. For example, the configuration below
+reindexes `App\Pages\ReportPage` records 10 at a time and every other page 50 at a time:
+
+```yaml
+SilverStripe\Forager\Service\IndexConfiguration:
+    indexes:
+        <indexSuffix>:
+            includeClasses:
+                SilverStripe\CMS\Model\SiteTree:
+                    batch_size: 50
+                App\Pages\ReportPage:
+                    batch_size: 10
+```
+
 ## Batch cooldown
 
 If you would like to specify a "cooldown period" after each batch of a Job is processed, then you can do so with the

@@ -3,8 +3,10 @@
 namespace SilverStripe\Forager\Jobs;
 
 use InvalidArgumentException;
+use SilverStripe\Core\ClassInfo;
 use SilverStripe\Core\Extensible;
 use SilverStripe\Core\Injector\Injectable;
+use SilverStripe\Forager\Interfaces\ClassExcludingFetcherInterface;
 use SilverStripe\Forager\Interfaces\DocumentFetcherInterface;
 use SilverStripe\Forager\Service\DocumentFetchCreatorRegistry;
 use SilverStripe\Forager\Service\IndexConfiguration;
@@ -69,28 +71,29 @@ class ReindexJob extends BatchJob
         $indexData = $config->getIndexDataForSuffix($this->getIndexSuffix());
 
         $indexData->withIndexContext(function (IndexData $indexData): void {
-            // Can optionally process specifically classes, or all classes
-            $classes = $this->getOnlyClasses() && count($this->getOnlyClasses())
-                ? $this->getOnlyClasses()
-                : $indexData->getClasses();
+            // A fetcher for a class also returns the records of its subclasses. A class that extends another class
+            // in the list gets no fetcher here, so the job does not fetch its records twice
+            $classes = $this->getOnlyClasses()
+                ? $indexData::withoutSubclasses($this->getOnlyClasses())
+                : $indexData->getBaseClasses();
 
-            /** @var DocumentFetcherInterface[] $fetchers */
-            $fetchers = [];
+            // Batch sizes apply across indexes, so a subclass another index configures can have its own fetcher
+            $fetchers = $this->createFetchers($classes, $this->getConfiguration()->getSearchableClasses());
+            $steps = 0;
 
-            foreach ($classes as $class) {
-                // Each class is represented by its own fetcher
-                $fetcher = $this->getRegistry()->getFetcher($class);
+            foreach ($fetchers as $class => $fetcher) {
+                $batches = $fetcher->getTotalBatches();
 
-                if (!$fetcher) {
+                // process() takes one step per fetch. A fetcher with no batches would take a step the total does
+                // not count, and the job would complete before its last fetcher
+                if ($batches === 0) {
+                    unset($fetchers[$class]);
+
                     continue;
                 }
 
-                $fetchers[$class] = $fetcher;
+                $steps += $batches;
             }
-
-            $steps = array_reduce($fetchers, function (int $total, DocumentFetcherInterface $fetcher) {
-                return $total + $fetcher->getTotalBatches();
-            }, 0);
 
             $this->totalSteps = $steps;
             $this->isComplete = $steps === 0;
@@ -163,6 +166,91 @@ class ReindexJob extends BatchJob
         }
 
         $this->cooldown();
+    }
+
+    /**
+     * Create a fetcher for each class, and for each configured subclass that needs a fetcher of its own
+     *
+     * The job runs the fetchers in the order of the result. A parent comes before its subclasses, so the documents
+     * from a subclass's fetcher replace the documents from its parent's fetcher.
+     *
+     * @param string[] $classes Classes that do not extend one another
+     * @param string[] $configuredClasses The classes that the indexes configure
+     * @return array<string, DocumentFetcherInterface> The fetchers, keyed by declared class name
+     */
+    private function createFetchers(array $classes, array $configuredClasses): array
+    {
+        $fetchers = [];
+
+        foreach ($classes as $class) {
+            $fetcher = $this->getRegistry()->getFetcher($class);
+
+            // Keyed by the declared class name, which is what get_parent_class() returns below
+            if ($fetcher) {
+                $fetchers[ClassInfo::class_name($class)] = $fetcher;
+            }
+        }
+
+        $subclasses = [];
+
+        foreach ($configuredClasses as $configuredClass) {
+            foreach ($classes as $class) {
+                if (is_subclass_of($configuredClass, $class)) {
+                    $subclasses[] = ClassInfo::class_name($configuredClass);
+
+                    break;
+                }
+            }
+        }
+
+        $subclasses = array_unique($subclasses);
+
+        // Sort parents before subclasses. The loop then finds the fetcher of a subclass's nearest parent among the
+        // fetchers it already created
+        usort($subclasses, function (string $a, string $b): int {
+            return count(class_parents($a)) <=> count(class_parents($b));
+        });
+
+        foreach ($subclasses as $subclass) {
+            $parent = get_parent_class($subclass);
+
+            while ($parent && !array_key_exists($parent, $fetchers)) {
+                $parent = get_parent_class($parent);
+            }
+
+            $fetcher = $this->getRegistry()->getFetcher($subclass);
+
+            if (!$parent || !$fetcher) {
+                continue;
+            }
+
+            $parentFetcher = $fetchers[$parent];
+            $canExclude = $parentFetcher instanceof ClassExcludingFetcherInterface
+                && $parentFetcher->canExcludeClasses();
+            $differentFetcher = $fetcher::class !== $parentFetcher::class;
+            $smallerBatches = $fetcher->getBatchSize() < $parentFetcher->getBatchSize();
+
+            // A smaller batch size has an effect only when the parent's fetcher leaves the records out. A subclass
+            // with a different fetcher class keeps that fetcher in all cases. It runs after the parent's fetcher, so
+            // its documents replace the parent's
+            if (!$differentFetcher && !($smallerBatches && $canExclude)) {
+                continue;
+            }
+
+            // setup() drops a fetcher with no batches. The parent's fetcher then keeps this subclass, so it returns
+            // subclass records that are added while the job runs
+            if ($fetcher->getTotalBatches() === 0) {
+                continue;
+            }
+
+            if ($canExclude) {
+                $parentFetcher->setExcludedClasses(array_merge($parentFetcher->getExcludedClasses(), [$subclass]));
+            }
+
+            $fetchers[$subclass] = $fetcher;
+        }
+
+        return $fetchers;
     }
 
     public function getFetchers(): ?array

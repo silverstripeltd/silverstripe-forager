@@ -50,7 +50,9 @@ class SearchReindex extends BuildTask
     /**
      * Queue one ReindexJob per index and class
      *
-     * An index includes a class when it configures the class or one of its parent classes
+     * An index includes a class when it configures the class or one of its parent classes. A job for a class also
+     * reindexes the records of its subclasses. A class that extends another class queued for the same index does not
+     * get a job of its own
      *
      * @param array|null $onlyClass Class names to limit the reindex to. Empty means every class an index includes
      * @param string|null $onlyIndex Index suffix to limit the reindex to. Null means every index
@@ -101,9 +103,11 @@ class SearchReindex extends BuildTask
         }
 
         // The Indexer accepts a document when any index includes its class, so each job names only classes that
-        // its index includes
+        // its index includes. A job for a class also reindexes its subclasses, so those get no job of their own
         foreach ($indexClasses as $indexSuffix => $classes) {
-            foreach ($classes as $class) {
+            $indexData = $indexConfiguration->getIndexDataForSuffix($indexSuffix);
+
+            foreach ($indexData::withoutSubclasses($classes) as $class) {
                 // Create a job for this class and index
                 $job = ReindexJob::create($indexSuffix, [$class]);
 

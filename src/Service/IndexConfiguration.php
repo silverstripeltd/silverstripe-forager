@@ -225,16 +225,7 @@ class IndexConfiguration
 
     public function getSearchableBaseClasses(): array
     {
-        $classes = $this->getSearchableClasses();
-        $baseClasses = $classes;
-
-        foreach ($classes as $class) {
-            $baseClasses = array_filter($baseClasses, function ($possibleParent) use ($class) {
-                return !is_subclass_of($possibleParent, $class);
-            });
-        }
-
-        return $baseClasses;
+        return IndexData::withoutSubclasses($this->getSearchableClasses());
     }
 
     /**

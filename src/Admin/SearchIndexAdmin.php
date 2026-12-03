@@ -471,7 +471,8 @@ class SearchIndexAdmin extends ModelAdmin implements PermissionProvider
                     // Get the excluded classes for this index
                     $excludeClasses = $index->getExcludeClasses();
 
-                    foreach ($index->getClasses() as $class) {
+                    // A query for a class also counts its subclasses, so count from the base classes only
+                    foreach ($index->getBaseClasses() as $class) {
                         $query = new DataQuery($class);
                         $query->where('SearchIndexed IS NOT NULL');
 

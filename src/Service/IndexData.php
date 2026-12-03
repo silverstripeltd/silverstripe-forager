@@ -91,6 +91,40 @@ class IndexData
         return $result;
     }
 
+    /**
+     * The classes this index configures, without those that extend another class it configures
+     *
+     * A fetcher for a class also returns the records of its subclasses, so these classes cover every record the
+     * index includes
+     *
+     * @return string[]
+     */
+    public function getBaseClasses(): array
+    {
+        return static::withoutSubclasses($this->getClasses());
+    }
+
+    /**
+     * The given classes, without those that extend another of the given classes
+     *
+     * @param string[] $classes
+     * @return string[]
+     */
+    public static function withoutSubclasses(array $classes): array
+    {
+        $baseClasses = array_filter($classes, function (string $class) use ($classes): bool {
+            foreach ($classes as $candidate) {
+                if (is_subclass_of($class, $candidate)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+
+        return array_values($baseClasses);
+    }
+
     public function getContextKey(): string
     {
         $key = static::CONTEXT_KEY_DEFAULT;

@@ -6,8 +6,11 @@ use SilverStripe\Dev\SapphireTest;
 use SilverStripe\Forager\DataObject\DataObjectDocument;
 use SilverStripe\Forager\DataObject\DataObjectFetcher;
 use SilverStripe\Forager\Tests\Fake\DataObjectFake;
+use SilverStripe\Forager\Tests\Fake\DataObjectFetcherFake;
+use SilverStripe\Forager\Tests\Fake\OwnQueryFetcherFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubclassFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectSubclassFakeShouldNotIndex;
+use SilverStripe\Forager\Tests\Fake\DataObjectSubSubclassFake;
 use SilverStripe\Forager\Tests\Fake\PageFakeVersioned;
 use SilverStripe\Forager\Tests\SearchServiceTestTrait;
 
@@ -24,6 +27,8 @@ class DataObjectFetcherTest extends SapphireTest
      */
     protected static $extra_dataobjects = [
         DataObjectFake::class,
+        DataObjectSubclassFake::class,
+        DataObjectSubSubclassFake::class,
         PageFakeVersioned::class,
     ];
 
@@ -117,6 +122,41 @@ class DataObjectFetcherTest extends SapphireTest
     {
         $fetcher = DataObjectFetcher::create(DataObjectFake::class);
         $this->assertEquals(5, $fetcher->getTotalDocuments());
+    }
+
+    /**
+     * An excluded class's records, and those of its subclasses, are not fetched or counted
+     */
+    public function testExcludedClasses(): void
+    {
+        DataObjectSubclassFake::create(['Title' => 'Subclass'])->write();
+        DataObjectSubSubclassFake::create(['Title' => 'Sub-subclass'])->write();
+
+        $fetcher = DataObjectFetcher::create(DataObjectFake::class);
+        $fetcher->setBatchSize(100);
+        $total = $fetcher->getTotalDocuments();
+
+        $fetcher->setExcludedClasses([DataObjectSubclassFake::class]);
+
+        $this->assertSame([DataObjectSubclassFake::class], $fetcher->getExcludedClasses());
+        $this->assertSame($total - DataObjectSubclassFake::get()->count(), $fetcher->getTotalDocuments());
+
+        $documents = $fetcher->fetch();
+        $this->assertCount($fetcher->getTotalDocuments(), $documents);
+
+        foreach ($documents as $document) {
+            $this->assertNotInstanceOf(DataObjectSubclassFake::class, $document->getDataObject());
+        }
+    }
+
+    /**
+     * A subclass that overrides fetch() or getTotalDocuments() does not claim to apply the excluded classes
+     */
+    public function testCanExcludeClasses(): void
+    {
+        $this->assertTrue(DataObjectFetcher::create(DataObjectFake::class)->canExcludeClasses());
+        $this->assertTrue(DataObjectFetcherFake::create(DataObjectFake::class)->canExcludeClasses());
+        $this->assertFalse(OwnQueryFetcherFake::create(DataObjectFake::class)->canExcludeClasses());
     }
 
     public function testCreateDocument(): void
