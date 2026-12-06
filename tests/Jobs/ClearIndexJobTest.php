@@ -8,6 +8,7 @@ use SilverStripe\Core\Injector\Injector;
 use SilverStripe\Dev\SapphireTest;
 use SilverStripe\Forager\Interfaces\IndexingInterface;
 use SilverStripe\Forager\Jobs\ClearIndexJob;
+use SilverStripe\Forager\Tests\Fake\ClearIndexServiceFake;
 use SilverStripe\Forager\Tests\Fake\DataObjectFake;
 use SilverStripe\Forager\Tests\SearchServiceTestTrait;
 
@@ -92,36 +93,122 @@ class ClearIndexJobTest extends SapphireTest
     {
         $config = $this->mockConfig();
         $config->set('crawl_page_content', false);
+        ClearIndexJob::config()->set('idle_step_wait_seconds', 0);
         $service = $this->loadDataObject(20);
-        // Job should complete in one step
+
         $job = ClearIndexJob::create('myindex', 20);
         $job->setup();
 
-        $job->process();
-        $this->assertTrue($job->jobFinished());
-        $this->assertEquals(0, $service->getDocumentTotal('myindex'));
+        // The first step removes every document. The job completes once the following steps remove nothing.
+        $steps = $this->runUntilFinished($job);
 
-        // Now create a fake test where we don't remove any documents
+        $this->assertTrue($job->jobFinished());
+        $this->assertSame(3, $steps);
+        $this->assertEquals(0, $service->getDocumentTotal('myindex'));
+        $this->assertStringContainsString('Removed 20 documents from index "myindex"', $this->lastMessage($job));
+    }
+
+    public function testProcessContinuesPastStaleListings(): void
+    {
+        $this->mockConfig();
+        ClearIndexJob::config()->set('idle_step_wait_seconds', 0);
+        // 30 documents in batches of 10. The second and fourth calls are served documents that were already deleted,
+        // so they remove nothing.
+        $service = new ClearIndexServiceFake([10, 0, 10, 0, 10], 30);
+        Injector::inst()->registerService($service, IndexingInterface::class);
+
+        $job = ClearIndexJob::create('myindex', 10);
+        $job->setup();
+        $this->assertEquals(3, $job->getJobData()->totalSteps);
+
+        $steps = $this->runUntilFinished($job);
+
+        // 5 scripted calls, then 2 calls that remove nothing
+        $this->assertSame(7, $steps);
+        $this->assertSame(0, $service->total);
+        $this->assertSame(30, $job->getJobData()->jobData->removedTotal);
+        $this->assertGreaterThanOrEqual($steps, $job->getJobData()->totalSteps);
+    }
+
+    public function testProcessEmptyIndex(): void
+    {
+        $this->mockConfig();
+        ClearIndexJob::config()->set('idle_step_wait_seconds', 0);
+        $service = new ClearIndexServiceFake([], 0);
+        Injector::inst()->registerService($service, IndexingInterface::class);
+
+        $job = ClearIndexJob::create('myindex', 10);
+        $job->setup();
+
+        $this->assertSame(2, $this->runUntilFinished($job));
+        $this->assertStringContainsString('Removed 0 documents from index "myindex"', $this->lastMessage($job));
+    }
+
+    public function testProcessThrowsWhenDocumentsRemain(): void
+    {
+        $config = $this->mockConfig();
+        $config->set('crawl_page_content', false);
+        ClearIndexJob::config()->set('idle_step_wait_seconds', 0);
         $service = $this->loadDataObject(10);
         // shouldError = true means that no documents are removed when requested
         $service->shouldError = true;
-        // Batch size of 5 means 2 steps for the job
+
         $job = ClearIndexJob::create('myindex', 5);
         $job->setup();
 
-        // First process should run fine
+        // The first step removes nothing and waits
         $job->process();
-
-        $msg = 'Finished all steps, but the document total from your index is still showing as 10. Deleting'
-            . ' documents is often an asynchronous task for services, so it might just still be processing your'
-            . ' delete requests. Try running the job again after a few minutes.';
+        $this->assertFalse($job->jobFinished());
 
         $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage($msg);
+        $this->expectExceptionMessage(
+            'Removed 0 documents, but the document total from your index is still showing as 10 and the last 2'
+            . ' attempts removed nothing.'
+        );
 
-        // The second process will determine that it has run out of steps, but that there are still documents in the
-        // index
+        // The second step also removes nothing, and the index still reports documents
         $job->process();
+    }
+
+    public function testIdleStepsToCompleteIsConfigurable(): void
+    {
+        $this->mockConfig();
+        ClearIndexJob::config()->set('idle_step_wait_seconds', 0);
+        ClearIndexJob::config()->set('idle_steps_to_complete', 4);
+        $service = new ClearIndexServiceFake([5], 5);
+        Injector::inst()->registerService($service, IndexingInterface::class);
+
+        $job = ClearIndexJob::create('myindex', 10);
+        $job->setup();
+
+        // 1 step that removes documents, then 4 that remove nothing
+        $this->assertSame(5, $this->runUntilFinished($job));
+    }
+
+    /**
+     * Calls process() until the job finishes, as the queue runner does, and returns the number of steps
+     */
+    private function runUntilFinished(ClearIndexJob $job, int $limit = 20): int
+    {
+        $steps = 0;
+
+        while (!$job->jobFinished()) {
+            $job->process();
+            $steps++;
+
+            if ($steps >= $limit) {
+                $this->fail(sprintf('The job did not finish within %d steps', $limit));
+            }
+        }
+
+        return $steps;
+    }
+
+    private function lastMessage(ClearIndexJob $job): string
+    {
+        $messages = $job->getJobData()->messages;
+
+        return (string) end($messages);
     }
 
 }

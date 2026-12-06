@@ -12,9 +12,18 @@ use SilverStripe\Forager\Service\IndexConfiguration;
 use SilverStripe\Forager\Service\Traits\ServiceAware;
 
 /**
+ * Removes every document from an index, one batch per step.
+ *
+ * The job runs until consecutive steps remove nothing, rather than for a step count set from the index's document
+ * total. A service can take a few seconds to hide deleted documents from its listings and totals, so a step can be
+ * served documents that an earlier step already deleted. The service reports those as not removed, and the job waits
+ * and tries again before it treats the index as empty.
+ *
  * @property int|null $batchOffset
  * @property int|null $batchSize
  * @property string|null $indexSuffix
+ * @property int|null $removedTotal
+ * @property int|null $idleSteps
  */
 class ClearIndexJob extends BatchJob
 {
@@ -25,6 +34,17 @@ class ClearIndexJob extends BatchJob
     private static array $dependencies = [
         'indexService' => '%$' . IndexingInterface::class,
     ];
+
+    /**
+     * The number of consecutive steps that must remove no documents before the index is treated as empty
+     */
+    private static int $idle_steps_to_complete = 2;
+
+    /**
+     * Seconds to wait after a step that removed no documents. Set it to at least the time the service takes to hide
+     * deleted documents from listings, so that the next step sees the index as it is.
+     */
+    private static int $idle_step_wait_seconds = 5;
 
     public function __construct(?string $indexSuffix = null, ?int $batchSize = null)
     {
@@ -52,12 +72,15 @@ class ClearIndexJob extends BatchJob
      */
     public function setup(): void
     {
-        // Minimum of 1 step so that we trigger process() at least once to report on our Documents
+        // An estimate for the progress display. The job runs until steps stop removing documents, so it can take more
+        // steps than this. Minimum of 1 step so that we trigger process() at least once to report on our Documents
         $this->totalSteps = max(
             1,
             (int) ceil($this->getIndexService()->getDocumentTotal($this->getIndexSuffix()) / $this->getBatchSize())
         );
         $this->currentStep = 0;
+        $this->removedTotal = 0;
+        $this->idleSteps = 0;
     }
 
     public function getTitle(): string
@@ -75,65 +98,74 @@ class ClearIndexJob extends BatchJob
 
         $this->currentStep++;
 
-        $totalBefore = $this->getIndexService()->getDocumentTotal($this->getIndexSuffix());
+        $numRemoved = $this->getIndexService()->clearIndexDocuments($this->getIndexSuffix(), $this->getBatchSize());
 
-        if ($totalBefore === 0) {
-            $this->isComplete = true;
-            $this->addMessage(sprintf('There are no documents to be removed from index "%s', $this->getIndexSuffix()));
+        if ($numRemoved > 0) {
+            $this->removedTotal = (int) $this->removedTotal + $numRemoved;
+            $this->idleSteps = 0;
+            $this->keepRunning();
+
+            $this->addMessage(sprintf(
+                '[Step %d]: %d documents removed this iteration. %d removed in total.',
+                $this->currentStep,
+                $numRemoved,
+                $this->removedTotal
+            ));
+
+            $this->cooldown();
 
             return;
         }
 
-        $numRemoved = $this->getIndexService()->clearIndexDocuments($this->getIndexSuffix(), $this->getBatchSize());
-        $totalAfter = $totalBefore - $numRemoved;
+        // Nothing was removed: either the index is empty, or the service listed documents it had already deleted
+        $this->idleSteps = (int) $this->idleSteps + 1;
 
-        $this->addMessage(
-            sprintf(
-                '[Step %d]: There were %d documents. %d documents removed this iteration. %d remaining.',
+        if ($this->idleSteps < $this->config()->get('idle_steps_to_complete')) {
+            $this->keepRunning();
+            $this->addMessage(sprintf(
+                '[Step %d]: No documents removed this iteration. Checking again in %d seconds.',
                 $this->currentStep,
-                $totalBefore,
-                $numRemoved,
-                $totalAfter
-            )
-        );
-
-        // In theory, we should now be "done"
-        if ($this->currentStep >= $this->totalSteps) {
-            // The problem is, delete actions are (usually) an asynchronous process for services. So, let's spend
-            // (roughly) 5 seconds querying the service to check that the document count is now 0
-            $attemptsRemaining = 5;
-
-            while ($attemptsRemaining > 0 && !$this->isComplete) {
-                $remainingDocuments = $this->getIndexService()->getDocumentTotal($this->getIndexSuffix());
-
-                // Job done!
-                if ($remainingDocuments === 0) {
-                    $this->isComplete = true;
-                    $this->addMessage(
-                        sprintf(
-                            'Successfully removed all documents from index "%s"',
-                            $this->getIndexSuffix()
-                        )
-                    );
-
-                    return;
-                }
-
-                // Let's give it a second, and then try again
-                sleep(1);
-                $attemptsRemaining--;
-            }
-
-            // We tried 5 times over (roughly) 5 seconds, and there were still documents remaining
-            throw new RuntimeException(sprintf(
-                'Finished all steps, but the document total from your index is still showing as %d. Deleting'
-                . ' documents is often an asynchronous task for services, so it might just still be processing your'
-                . ' delete requests. Try running the job again after a few minutes.',
-                $totalAfter
+                $this->config()->get('idle_step_wait_seconds')
             ));
+
+            sleep($this->config()->get('idle_step_wait_seconds'));
+
+            return;
         }
 
-        $this->cooldown();
+        $remainingDocuments = $this->getIndexService()->getDocumentTotal($this->getIndexSuffix());
+
+        if ($remainingDocuments === 0) {
+            $this->isComplete = true;
+            $this->addMessage(sprintf(
+                'Removed %d documents from index "%s". The index is empty.',
+                $this->removedTotal,
+                $this->getIndexSuffix()
+            ));
+
+            return;
+        }
+
+        throw new RuntimeException(sprintf(
+            'Removed %d documents, but the document total from your index is still showing as %d and the last %d'
+            . ' attempts removed nothing. Deleting documents is often an asynchronous task for services, so it might'
+            . ' just still be processing your delete requests. Try running the job again after a few minutes.',
+            $this->removedTotal,
+            $remainingDocuments,
+            $this->idleSteps
+        ));
+    }
+
+    /**
+     * Keeps the progress display's step count ahead of the current step while the job continues
+     */
+    private function keepRunning(): void
+    {
+        if ($this->currentStep < $this->totalSteps) {
+            return;
+        }
+
+        $this->totalSteps = $this->currentStep + 1;
     }
 
     public function getBatchSize(): ?int
