@@ -19,10 +19,14 @@ use SilverStripe\Forager\Service\Traits\ServiceAware;
  * served documents that an earlier step already deleted. The service reports those as not removed, and the job waits
  * and tries again before it treats the index as empty.
  *
+ * Messages report the removals each step's service call reported, and the job's result as the index's document total
+ * when the job started and when it finished. A service can count a document that was already gone as removed, so the
+ * reported removals are not added up.
+ *
  * @property int|null $batchOffset
  * @property int|null $batchSize
  * @property string|null $indexSuffix
- * @property int|null $removedTotal
+ * @property int|null $startTotal
  * @property int|null $idleSteps
  */
 class ClearIndexJob extends BatchJob
@@ -72,14 +76,11 @@ class ClearIndexJob extends BatchJob
      */
     public function setup(): void
     {
+        $this->startTotal = $this->getIndexService()->getDocumentTotal($this->getIndexSuffix());
         // An estimate for the progress display. The job runs until steps stop removing documents, so it can take more
         // steps than this. Minimum of 1 step so that we trigger process() at least once to report on our Documents
-        $this->totalSteps = max(
-            1,
-            (int) ceil($this->getIndexService()->getDocumentTotal($this->getIndexSuffix()) / $this->getBatchSize())
-        );
+        $this->totalSteps = max(1, (int) ceil($this->startTotal / $this->getBatchSize()));
         $this->currentStep = 0;
-        $this->removedTotal = 0;
         $this->idleSteps = 0;
     }
 
@@ -101,15 +102,13 @@ class ClearIndexJob extends BatchJob
         $numRemoved = $this->getIndexService()->clearIndexDocuments($this->getIndexSuffix(), $this->getBatchSize());
 
         if ($numRemoved > 0) {
-            $this->removedTotal = (int) $this->removedTotal + $numRemoved;
             $this->idleSteps = 0;
             $this->keepRunning();
 
             $this->addMessage(sprintf(
-                '[Step %d]: %d documents removed this iteration. %d removed in total.',
+                '[Step %d]: The service reported %d documents removed in this batch.',
                 $this->currentStep,
-                $numRemoved,
-                $this->removedTotal
+                $numRemoved
             ));
 
             $this->cooldown();
@@ -123,7 +122,7 @@ class ClearIndexJob extends BatchJob
         if ($this->idleSteps < $this->config()->get('idle_steps_to_complete')) {
             $this->keepRunning();
             $this->addMessage(sprintf(
-                '[Step %d]: No documents removed this iteration. Checking again in %d seconds.',
+                '[Step %d]: The service reported no documents removed in this batch. Checking again in %d seconds.',
                 $this->currentStep,
                 $this->config()->get('idle_step_wait_seconds')
             ));
@@ -138,19 +137,20 @@ class ClearIndexJob extends BatchJob
         if ($remainingDocuments === 0) {
             $this->isComplete = true;
             $this->addMessage(sprintf(
-                'Removed %d documents from index "%s". The index is empty.',
-                $this->removedTotal,
-                $this->getIndexSuffix()
+                'Index "%s" held %d documents when the job started, and holds 0 now. The index is empty.',
+                $this->getIndexSuffix(),
+                (int) $this->startTotal
             ));
 
             return;
         }
 
         throw new RuntimeException(sprintf(
-            'Removed %d documents, but the document total from your index is still showing as %d and the last %d'
-            . ' attempts removed nothing. Deleting documents is often an asynchronous task for services, so it might'
-            . ' just still be processing your delete requests. Try running the job again after a few minutes.',
-            $this->removedTotal,
+            'Index "%s" held %d documents when the job started, and still holds %d after %d attempts in a row that'
+            . ' removed nothing. Deleting documents is often an asynchronous task for services, so it might just'
+            . ' still be processing your delete requests. Try running the job again after a few minutes.',
+            $this->getIndexSuffix(),
+            (int) $this->startTotal,
             $remainingDocuments,
             $this->idleSteps
         ));
