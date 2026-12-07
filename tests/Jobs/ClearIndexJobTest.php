@@ -105,7 +105,10 @@ class ClearIndexJobTest extends SapphireTest
         $this->assertTrue($job->jobFinished());
         $this->assertSame(3, $steps);
         $this->assertEquals(0, $service->getDocumentTotal('myindex'));
-        $this->assertStringContainsString('Removed 20 documents from index "myindex"', $this->lastMessage($job));
+        $this->assertStringContainsString(
+            'Index "myindex" held 20 documents when the job started, and holds 0 now. The index is empty.',
+            $this->lastMessage($job)
+        );
     }
 
     public function testProcessContinuesPastStaleListings(): void
@@ -126,8 +129,32 @@ class ClearIndexJobTest extends SapphireTest
         // 5 scripted calls, then 2 calls that remove nothing
         $this->assertSame(7, $steps);
         $this->assertSame(0, $service->total);
-        $this->assertSame(30, $job->getJobData()->jobData->removedTotal);
+        $this->assertSame(30, $job->getJobData()->jobData->startTotal);
         $this->assertGreaterThanOrEqual($steps, $job->getJobData()->totalSteps);
+    }
+
+    public function testSummaryUsesTheIndexTotalsNotTheReportedRemovals(): void
+    {
+        $this->mockConfig();
+        ClearIndexJob::config()->set('idle_step_wait_seconds', 0);
+        // 20 documents, but the service reports 10 removed for four calls: the last two counted documents that were
+        // already gone
+        $service = new ClearIndexServiceFake([10, 10, 10, 10], 20);
+        Injector::inst()->registerService($service, IndexingInterface::class);
+
+        $job = ClearIndexJob::create('myindex', 10);
+        $job->setup();
+
+        $this->assertSame(6, $this->runUntilFinished($job));
+        $this->assertStringContainsString(
+            'Index "myindex" held 20 documents when the job started, and holds 0 now. The index is empty.',
+            $this->lastMessage($job)
+        );
+
+        // The step messages report each call's figure, and none of them adds the figures up
+        $messages = implode("\n", $job->getJobData()->messages);
+        $this->assertStringContainsString('[Step 4]: The service reported 10 documents removed in this batch.', $messages);
+        $this->assertStringNotContainsString('in total', $messages);
     }
 
     public function testProcessEmptyIndex(): void
@@ -141,7 +168,10 @@ class ClearIndexJobTest extends SapphireTest
         $job->setup();
 
         $this->assertSame(2, $this->runUntilFinished($job));
-        $this->assertStringContainsString('Removed 0 documents from index "myindex"', $this->lastMessage($job));
+        $this->assertStringContainsString(
+            'Index "myindex" held 0 documents when the job started, and holds 0 now.',
+            $this->lastMessage($job)
+        );
     }
 
     public function testProcessThrowsWhenDocumentsRemain(): void
@@ -162,8 +192,8 @@ class ClearIndexJobTest extends SapphireTest
 
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage(
-            'Removed 0 documents, but the document total from your index is still showing as 10 and the last 2'
-            . ' attempts removed nothing.'
+            'Index "myindex" held 10 documents when the job started, and still holds 10 after 2 attempts in a row'
+            . ' that removed nothing.'
         );
 
         // The second step also removes nothing, and the index still reports documents
